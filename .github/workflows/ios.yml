@@ -1,0 +1,57 @@
+name: iOS Build and UI Test
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Pick an iPhone simulator
+        id: simulator
+        run: echo "udid=$(python3 scripts/pick_simulator.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Build app and run UI tests
+        run: |
+          xcodebuild test \
+            -project WorkoutLog.xcodeproj \
+            -scheme WorkoutLog \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
+            -resultBundlePath build/TestResults.xcresult \
+            -quiet
+
+      - name: Export screenshots
+        if: always()
+        run: |
+          if [ ! -d build/TestResults.xcresult ]; then
+            echo "No test results, so no screenshots (the build probably failed)."
+            exit 0
+          fi
+          mkdir -p screenshots
+          if xcrun xcresulttool export attachments --path build/TestResults.xcresult --output-path screenshots; then
+            python3 scripts/rename_attachments.py screenshots
+          else
+            brew install chargepoint/xcparse/xcparse
+            xcparse screenshots build/TestResults.xcresult screenshots
+          fi
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn
